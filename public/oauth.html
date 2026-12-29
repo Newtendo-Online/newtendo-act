@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Authorization · Newtendo</title><link rel="stylesheet" href="/style.css"><script src="/oauth.js" defer></script></head>
+<body><main><header><span class="mark">N</span><div><h1>Newtendo</h1><p>Authorization</p></div></header>
+<section class="card"><h2>Newtendo Emulator</h2><p>Allow access to your Newtendo identity.</p>
+<form id="signin">
+<label>Username or email<input name="login" required autocomplete="username"></label>
+<label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+<button class="primary">Sign in</button></form>
+<div id="consent" hidden><p id="identity"></p><button id="approve" class="primary">Allow</button></div>
+<p id="message" role="status"></p><a href="/register">Create an account</a></section></main></body></html>

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Administration · Newtendo</title><link rel="stylesheet" href="/style.css"><script src="/admin.js" defer></script></head>
+<body><div class="shell"><header class="topbar"><a class="brand" href="/"><span class="mark">N</span>Newtendo</a><span>Administration</span></header>
+<main><section class="card"><h1>Admin console</h1>
+<form id="key-form"><label>Admin key<input name="key" type="password" required autocomplete="off"></label><button class="primary">Open console</button></form>
+<p id="message" role="status"></p></section>
+<section id="console" hidden class="card"><h2>Overview</h2><p id="stats"></p>
+<h3>Accounts</h3><div id="users"></div>
+<h3>Reports</h3><div id="reports"></div>
+<h3>Game catalog</h3><form id="game-form"><label>ID<input name="id" required pattern="[a-z0-9_-]+"></label>
+<label>Title<input name="title" required maxlength="100"></label><label>Description<input name="description" maxlength="500"></label>
+<button>Save game</button></form>
+<form id="remove-form"><label>Game ID to remove<input name="id" required></label><button class="danger">Remove from catalog</button></form>
+<button id="close" class="secondary">Close console</button></section></main></div></body></html>

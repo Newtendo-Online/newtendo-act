@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Newtendo</title>
+<link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>
+</head><body>
+<div class="shell">
+  <main>
+    <section id="auth" class="auth-layout">
+      <div class="card">
+        <h1 class="account-title">Newtendo</h1>
+        <nav class="tabs"><button id="show-login" type="button">Sign in</button><button id="show-register" type="button">Register</button></nav>
+        <form id="login"><h2>Sign in</h2>
+          <input name="login" placeholder="Email" aria-label="Email" required autocomplete="username">
+          <input name="password" type="password" placeholder="Password" aria-label="Password" required autocomplete="current-password">
+          <button class="primary">Sign in</button>
+        </form>
+        <form id="register" hidden><h2>Create an account</h2>
+          <input name="username" placeholder="Username" aria-label="Username" required minlength="3" maxlength="24" pattern="[a-zA-Z0-9_]+" autocomplete="username">
+          <input name="email" type="email" placeholder="Email" aria-label="Email" required maxlength="254" autocomplete="email">
+          <input name="password" type="password" placeholder="Password" aria-label="Password" required minlength="10" maxlength="128" autocomplete="new-password">
+          <button class="primary">Create my account</button>
+        </form>
+        <button id="forgot-toggle" class="link-button" type="button">Forgot your password?</button>
+        <form id="forgot" hidden><input name="email" type="email" placeholder="Account email" aria-label="Account email" required><button>Request a link</button></form>
+      </div>
+    </section>
+    <section id="dashboard" hidden>
+      <div class="welcome"><span class="eyebrow">DASHBOARD</span><h1 id="greeting"></h1><p id="account-email"></p></div>
+      <nav class="dashboard-nav" aria-label="Account sections">
+        <button data-panel="profile">Profile</button><button data-panel="friends">Friends</button>
+        <button data-panel="activity">Activity</button><button data-panel="saves">Saves</button>
+        <button data-panel="security">Security</button><button data-panel="reports">Reports</button>
+      </nav>
+      <section id="profile" class="panel card">
+        <h2>Player profile</h2>
+        <form id="profile-form"><label>Bio<textarea name="bio" maxlength="240" rows="3"></textarea></label>
+        <label>Country (two-letter code)<input name="country" maxlength="2" placeholder="US"></label>
+        <button class="primary">Save</button></form>
+        <p id="account-id" class="muted"></p>
+      </section>
+      <section id="friends" class="panel card" hidden>
+        <h2>Friends</h2><form id="search-form"><label>Search by username<input name="q" minlength="2" required></label><button>Search</button></form>
+        <h3>Results</h3><div id="search-results"></div>
+        <h3>Incoming requests</h3><div id="incoming"></div>
+        <h3>My friends</h3><div id="friend-list"></div>
+        <h3>Sent requests</h3><div id="outgoing"></div>
+        <h3>Blocked accounts</h3><div id="blocked"></div>
+      </section>
+      <section id="activity" class="panel card" hidden>
+        <h2>Game activity</h2>
+        <form id="presence-form"><label>Current game<input name="game" maxlength="80" placeholder="Game name"></label>
+        <button>Update status</button><small>Status expires after 90 seconds without an update.</small></form>
+        <button id="offline" class="secondary">Go offline</button>
+        <form id="history-form"><label>Game played<input name="game" maxlength="80" required></label><button>Add to history</button></form>
+        <h3>History</h3><div id="history-list"></div><h3>Game catalog</h3><div id="games-list"></div>
+      </section>
+      <section id="saves" class="panel card" hidden>
+        <h2>Saves</h2><p class="muted">Total storage limit: 5 MiB per account.</p>
+        <form id="save-form"><label>Save name<input name="title" maxlength="80" required></label>
+        <label>File<input name="file" type="file" required></label><button>Upload</button></form>
+        <div id="save-list"></div>
+      </section>
+      <section id="security" class="panel card" hidden>
+        <h2>Security</h2><button id="verify" class="secondary">Request verification link</button>
+        <h3>Active sessions</h3><div id="session-list"></div>
+        <h3>Delete my account</h3>
+        <form id="delete-form"><label>Confirm your password<input name="password" type="password" required autocomplete="current-password"></label>
+        <button class="danger">Delete permanently</button></form>
+      </section>
+      <section id="reports" class="panel card" hidden>
+        <h2>Report a problem</h2><form id="report-form"><label>Description<textarea name="message" minlength="10" maxlength="2000" rows="5" required></textarea></label>
+        <button>Submit report</button></form>
+      </section>
+      <button id="logout" class="secondary">Sign out</button>
+    </section>
+    <p id="message" role="status" aria-live="polite"></p>
+  </main>
+</div>
+</body></html>
