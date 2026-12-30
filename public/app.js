@@ -32,7 +32,7 @@ function authTab(register, navigate = true) {
   el('show-login').setAttribute('aria-pressed',String(!register));
   el('show-register').setAttribute('aria-pressed',String(register));
   el('forgot').hidden = true;
-  if (navigate) history.pushState(null,'',register ? '/register' : '/login');
+  if (navigate) history.pushState(null,'',(register ? '/register' : '/login') + (location.hash === '#friends' ? '#friends' : ''));
   message('');
 }
 el('show-login').onclick = () => authTab(false);
@@ -48,12 +48,12 @@ async function enter(account) {
   el('greeting').textContent = 'Hello, ' + account.username;
   el('account-email').textContent = account.email;
   el('account-id').textContent = 'ID · ' + account.id;
-  await panel('profile');
+  await panel(location.hash === '#friends' ? 'friends' : 'profile');
 }
 for (const name of ['login','register']) form(name,async body => {
   const result = await api('/api/' + name,'POST',body);
   token = result.token; sessionStorage.setItem('newtendo-token',token);
-  el(name).reset(); history.pushState(null,'','/account');
+  el(name).reset(); history.pushState(null,'','/account' + (location.hash === '#friends' ? '#friends' : ''));
   await enter(result.account);
 });
 function entry(container, label, actions = []) {
@@ -137,12 +137,17 @@ form('delete-form',async body => {
   await api('/api/account/delete','POST',body); clearSession(); authTab(false); message('Account deleted.');
 });
 form('report-form',async body => { await api('/api/reports','POST',body); el('report-form').reset(); message('Report submitted.'); });
-form('profile-form',async body => { await api('/api/profile','PUT',body); message('Profilee saved.'); });
+form('profile-form',async body => {
+  const { profile } = await api('/api/profile','PUT',body);
+  el('greeting').textContent = 'Hello, ' + profile.username;
+  message('Profile saved.');
+});
 async function panel(name) {
   for (const p of document.querySelectorAll('.panel')) p.hidden = p.id !== name;
   for (const b of document.querySelectorAll('[data-panel]')) b.classList.toggle('active',b.dataset.panel === name);
   if (name === 'profile') {
     const { profile } = await api('/api/profile');
+    el('profile-form').elements.username.value = profile.username;
     el('profile-form').elements.bio.value = profile.bio;
     el('profile-form').elements.country.value = profile.country;
   }

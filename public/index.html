@@ -34,7 +34,8 @@
       </nav>
       <section id="profile" class="panel card">
         <h2>Player profile</h2>
-        <form id="profile-form"><label>Bio<textarea name="bio" maxlength="240" rows="3"></textarea></label>
+        <form id="profile-form"><label>Username<input name="username" required minlength="3" maxlength="24" pattern="[a-zA-Z0-9_]+"></label>
+        <label>Bio<textarea name="bio" maxlength="240" rows="3"></textarea></label>
         <label>Country (two-letter code)<input name="country" maxlength="2" placeholder="US"></label>
         <button class="primary">Save</button></form>
         <p id="account-id" class="muted"></p>

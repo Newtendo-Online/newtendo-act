@@ -71,6 +71,47 @@ Development messages are written to data/outbox as JSON files containing links. 
 
 HOST defaults to 127.0.0.1 and PORT to 3000. DATABASE_PATH changes the SQLite path.
 
+## OAuth response compatibility
+
+The emulator authorization-code response includes `nex_token` and `account`
+alongside the existing OAuth fields. `nex_token` is an alias for Newtendo's
+scoped access token. It is not a Nextendo or Nintendo NEX token. Game servers
+must use the Newtendo game-token endpoint and verifier described below.
+Userinfo includes a persistent numeric `pid`, `friend_code` and `scope`.
+Existing UUIDs remain available as `sub`. The token endpoint accepts JSON
+or URL-encoded form bodies.
+
+## Game services
+
+These are Newtendo-specific interfaces. They do not implement Nintendo NEX or BCAT
+wire protocols and require compatible game servers.
+
+Set NEWTENDO_GAME_SIGNING_KEY and NEWTENDO_SERVICE_KEY to separate random secrets
+of at least 32 bytes. Set NEWTENDO_GAME_AUDIENCES to a comma-separated list of
+allowed game identifiers, for example `kart,smash`. Keep both keys on the server.
+
+* POST /api/game/token with a player bearer session (or an OAuth token with the
+  `game` scope) and JSON `{"audience":"kart"}` returns a five-minute signed token.
+* POST /internal/game/verify with JSON `{"audience":"kart","token":"..."}` and
+  X-Service-Key verifies the token. This endpoint accepts loopback connections
+  only. Keep it off the public reverse proxy. Remote game servers need a private
+  connection or a trusted local service to call it.
+* GET /api/content lists published objects. GET /api/content/bcat/TITLE or
+  /api/content/cache/TITLE downloads the binary with an ETag.
+* POST /api/admin/content with X-Admin-Key and JSON
+  `{"kind":"bcat","title":"kart","data":"BASE64"}` publishes up to 4 MiB.
+  DELETE on the same route with kind and title removes the object.
+
+## SMTP
+
+Set NEWTENDO_SMTP_HOST and NEWTENDO_SMTP_FROM to enable queued delivery.
+NEWTENDO_SMTP_PORT defaults to 587 with required STARTTLS. Port 465 uses TLS
+immediately. Set NEWTENDO_SMTP_USER and NEWTENDO_SMTP_PASSWORD if required.
+Set NEWTENDO_PUBLIC_URL to the HTTPS origin used in email links.
+Failed deliveries are retried while the link remains valid. Without SMTP
+configuration, messages continue to be written to the development outbox.
+Keep credentials in a protected environment file.
+
 OAuth uses client_id=newtendo-emulator, response_type=code, a loopback redirect_uri and scope=identity. Supply a S256 code_challenge and code_challenge_method=S256. Generate a random verifier and state for each request and validate state on return. Demo links use public test parameters.
 
 This is a local prototype. It does not implement NEX/NPLN or direct Nintendo Switch integration. OAuth access tokens only grant access to userinfo. Pending authorization codes are kept in memory for two minutes.

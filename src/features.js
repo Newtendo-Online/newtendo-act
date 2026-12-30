@@ -2,6 +2,8 @@ import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'node:crypt
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { hashPassword, verifyPassword } from './security.js';
+import { queueEmail } from './mail.js';
+import { ensurePublicIdentity } from './public-identity.js';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const clean = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
@@ -19,6 +21,10 @@ export function migrateFeatures(db) {
     CREATE TABLE IF NOT EXISTS profiles (
       account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
       bio TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT '', verified INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS game_profiles (
+      account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+      profile TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS requests (
       sender TEXT REFERENCES accounts(id) ON DELETE CASCADE,
@@ -47,7 +53,11 @@ export function migrateFeatures(db) {
       message TEXT NOT NULL, created_at INTEGER NOT NULL, resolved INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS oauth_access (
-      hash TEXT PRIMARY KEY, account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE, expires INTEGER NOT NULL
+      hash TEXT PRIMARY KEY, account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE, expires INTEGER NOT NULL, scopes TEXT NOT NULL DEFAULT 'identity'
+    );
+    CREATE TABLE IF NOT EXISTS oauth_refresh (
+      hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      expires INTEGER NOT NULL, scopes TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS games (
       id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT ''
@@ -56,6 +66,8 @@ export function migrateFeatures(db) {
       hash TEXT PRIMARY KEY, account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE, purpose TEXT NOT NULL, expires INTEGER NOT NULL
     );
   `);
+  const accessColumns = db.prepare('PRAGMA table_info(oauth_access)').all().map(c => c.name);
+  if (!accessColumns.includes('scopes')) db.exec("ALTER TABLE oauth_access ADD COLUMN scopes TEXT NOT NULL DEFAULT 'identity'");
 }
 
 export function createFeatures({ db, json, readJson, authenticated, allowed }) {
@@ -73,7 +85,13 @@ export function createFeatures({ db, json, readJson, authenticated, allowed }) {
     return account;
   }
   function peerId(body, owner) {
-    const id = clean(body.id, 80);
+    let id = clean(body.id, 80);
+    if (!id && Number.isSafeInteger(body.pid))
+      id = get('SELECT account_id FROM public_identities WHERE pid=?',body.pid)?.account_id || '';
+    if (!id && typeof body.friend_code === 'string') {
+      const code = body.friend_code.toUpperCase().replace(/[^A-Z0-9]/g,'');
+      id = get("SELECT account_id FROM public_identities WHERE replace(friend_code,'-','')=?",code)?.account_id || '';
+    }
     if (!id || id === owner || !get('SELECT id FROM accounts WHERE id=? AND disabled=0', id))
       failure(404, 'Account not found.');
     return id;
@@ -86,7 +104,21 @@ export function createFeatures({ db, json, readJson, authenticated, allowed }) {
       CASE WHEN s.updated_at > ? THEN s.game ELSE '' END game FROM accounts a
       LEFT JOIN profiles p ON p.account_id=a.id LEFT JOIN presence s ON s.account_id=a.id WHERE a.id=?`,Date.now()-90000,id) || null;
     if (result && viewer !== id && !get('SELECT 1 FROM friends WHERE owner=? AND peer=?',viewer || '',id)) result.game = '';
+    if (result) {
+      const identity = ensurePublicIdentity(db,id);
+      const account = get('SELECT created_at FROM accounts WHERE id=?',id);
+      const online = !!result.game;
+      const profile = gameProfile(id);
+      Object.assign(result, identity, { name:profile?.name || result.username, image:profile?.image || '',
+        avatar:profile?.avatar || '', color:profile?.color || '',
+        created_at:new Date(account.created_at).toISOString(),
+        presence:{ status:online ? 1 : 0, app_field:'', app_id:'', app_detail:online ? result.game : '' } });
+    }
     return result;
+  }
+  function gameProfile(id) {
+    const row = get('SELECT profile FROM game_profiles WHERE account_id=?',id);
+    return row ? JSON.parse(row.profile) : null;
   }
   function actionToken(account, purpose) {
     const token = randomBytes(32).toString('base64url');
@@ -99,6 +131,7 @@ export function createFeatures({ db, json, readJson, authenticated, allowed }) {
     const link = new URL('/action', base);
     link.searchParams.set('purpose', purpose);
     link.searchParams.set('token', token);
+    if (queueEmail(db, account.email, purpose, link.href, token, expires)) return;
     writeFileSync(join(dir, randomUUID() + '.json'), JSON.stringify({
       to: account.email, purpose, link: link.href, createdAt: new Date().toISOString()
     }, null, 2), { mode: 0o600 });
@@ -117,8 +150,11 @@ export function createFeatures({ db, json, readJson, authenticated, allowed }) {
       failure(403, 'Admin access denied.');
   }
   const handleFeatures = async function (req, res, url) {
-    const path = url.pathname;
+    let path = url.pathname;
     const method = req.method;
+    const friendByCode = path === '/api/friends' && method === 'POST';
+    if (friendByCode) path = '/api/friends/request';
+    if (path === '/api/friends/block' && method === 'POST') path = '/api/blocks/add';
     const reply = (value, status = 200) => (json(res, status, value), true);
     if (path === '/api/games' && method === 'GET')
       return reply({ games:all('SELECT * FROM games ORDER BY title') });
@@ -129,9 +165,66 @@ export function createFeatures({ db, json, readJson, authenticated, allowed }) {
       run('DELETE FROM accounts WHERE id=?',me.id);
       return reply({ ok:true });
     }
-    if (path === '/api/profile' && method === 'GET') return reply({ profile: card(user(req).id) });
-    if (path === '/api/profile' && method === 'PUT') {
-      const me = user(req), body = await readJson(req);
+    if (path === '/api/username-available' && method === 'GET') {
+      const username = (url.searchParams.get('username') || '').trim();
+      if (!/^[a-zA-Z0-9_-]{3,16}$/.test(username)) return reply({ available:false, reason:'invalid' });
+      return reply(get('SELECT 1 FROM accounts WHERE username=?',username)
+        ? { available:false, reason:'taken' } : { available:true });
+    }
+    if (path === '/api/names' && method === 'GET') {
+      const names = Object.create(null);
+      for (const raw of (url.searchParams.get('pids') || '').slice(0,4000).split(',')) {
+        const pid = raw.trim();
+        if (!/^\d{1,15}$/.test(pid)) continue;
+        const row = get('SELECT a.username FROM public_identities p JOIN accounts a ON a.id=p.account_id WHERE p.pid=? AND a.disabled=0',Number(pid));
+        if (row) names[pid] = { name:row.username };
+      }
+      return reply({ names });
+    }
+    if (path === '/api/username' && method === 'PUT') {
+      const me = user(req), body = await readJson(req), username = clean(body.username,100);
+      if (!/^[a-zA-Z0-9_-]{3,16}$/.test(username)) failure(400, 'Invalid username.');
+      if (get('SELECT 1 FROM accounts WHERE username=? AND id<>?',username,me.id)) failure(409, 'Username already in use.');
+      run('UPDATE accounts SET username=? WHERE id=?',username,me.id);
+      const row = get('SELECT a.*,COALESCE(p.verified,0) verified,COALESCE(p.country,\'\') country FROM accounts a LEFT JOIN profiles p ON p.account_id=a.id WHERE a.id=?',me.id);
+      const identity = ensurePublicIdentity(db,me.id);
+      return reply({ account:{ id:row.id, username:row.username, email:row.email, ...identity,
+        created_at:new Date(row.created_at).toISOString(), email_verified:!!row.verified,
+        discord:'', discord_linked_at:'', isBooster:false, country:row.country,
+        createdAt:new Date(row.created_at).toISOString() } });
+    }
+    if (path === '/api/profile' && method === 'GET') {
+      const me = user(req);
+      return reply({ profile:{ ...card(me.id), ...gameProfile(me.id) }, username:me.username });
+    }
+    if (path === '/api/profile' && ['PUT','POST'].includes(method)) {
+      const me = user(req), body = await readJson(req, 1024*1024);
+      const keys = ['name','image','mii','avatar','color'];
+      if (keys.some(key => Object.hasOwn(body,key))) {
+        const profile = {};
+        for (const key of keys) {
+          if (body[key] === undefined || body[key] === '') continue;
+          if (typeof body[key] !== 'string') failure(400, 'Invalid profile.');
+          profile[key] = body[key];
+        }
+        if ((profile.name?.length || 0) > 32 ||
+            (profile.image && (profile.image.length > 700000 || !/^[A-Za-z0-9+/=\s]+$/.test(profile.image))) ||
+            (profile.mii && (profile.mii.length > 16384 || !/^[A-Za-z0-9+/=\s]+$/.test(profile.mii))) ||
+            (profile.color && !/^#[0-9a-f]{6}$/i.test(profile.color)) ||
+            (profile.avatar && (profile.avatar.length > 200 || !/^[a-z0-9_./-]+$/i.test(profile.avatar) || profile.avatar.includes('..'))))
+          failure(400, 'Invalid profile.');
+        profile.updated_at = new Date().toISOString();
+        run(`INSERT INTO game_profiles VALUES(?,?) ON CONFLICT(account_id)
+          DO UPDATE SET profile=excluded.profile`,me.id,JSON.stringify(profile));
+        return reply({ profile });
+      }
+      if (method === 'POST') failure(405, 'Method not allowed.');
+      if (body.username !== undefined) {
+        const username = clean(body.username, 25);
+        if (!/^[a-zA-Z0-9_]{3,24}$/.test(username)) failure(400, 'Invalid username.');
+        if (get('SELECT 1 FROM accounts WHERE username=? AND id<>?',username,me.id)) failure(409, 'Username already in use.');
+        run('UPDATE accounts SET username=? WHERE id=?',username,me.id);
+      }
       const bio = clean(body.bio, 240), country = clean(body.country, 2).toUpperCase();
       if (country && !/^[A-Z]{2}$/.test(country)) failure(400, 'Invalid country code.');
       run(`INSERT INTO profiles(account_id,bio,country) VALUES(?,?,?)
@@ -147,7 +240,9 @@ export function createFeatures({ db, json, readJson, authenticated, allowed }) {
     }
     if (path === '/api/friends' && method === 'GET') {
       const me = user(req);
+      const requests = all('SELECT sender FROM requests WHERE recipient=?',me.id).map(x => card(x.sender,me.id));
       return reply({
+        requests,
         friends: all('SELECT peer,favorite FROM friends WHERE owner=?',me.id).map(x => ({ ...card(x.peer,me.id), favorite: !!x.favorite })),
         incoming: all('SELECT sender FROM requests WHERE recipient=?',me.id).map(x => card(x.sender,me.id)),
         outgoing: all('SELECT recipient FROM requests WHERE sender=?',me.id).map(x => card(x.recipient,me.id)),
@@ -187,6 +282,10 @@ export function createFeatures({ db, json, readJson, authenticated, allowed }) {
         if (path === '/api/friends/favorite')
           run('UPDATE friends SET favorite=? WHERE owner=? AND peer=?',body.favorite === true ? 1 : 0,me.id,peer);
       }
+      if (friendByCode) return reply({ friend:card(peer,me.id), already:false });
+      if (path === '/api/friends/accept') return reply({ friend:card(peer,me.id) });
+      if (path === '/api/friends/favorite' && Number.isSafeInteger(body.pid))
+        return reply({ pid:body.pid, favorite:body.favorite === true });
       return reply({ ok: true });
     }
     if (path === '/api/presence' && method === 'PUT') {
@@ -223,7 +322,12 @@ export function createFeatures({ db, json, readJson, authenticated, allowed }) {
     }
 
     if (path === '/api/saves' && method === 'GET') {
-      return reply({ saves: all('SELECT title,length(data) bytes,updated_at FROM saves WHERE account_id=? ORDER BY title',user(req).id) });
+      const saves = all('SELECT title,length(data) bytes,updated_at FROM saves WHERE account_id=? ORDER BY title',user(req).id)
+        .map(row => ({ ...row, titleId:row.title, size:row.bytes,
+          name:get('SELECT title FROM games WHERE id=?',row.title)?.title || '',
+          updatedAt:new Date(row.updated_at).toISOString() }));
+      return reply({ saves, totalSize:saves.reduce((n,s) => n+s.size,0), limit:5*1024*1024,
+        isBooster:false, eligible:true, reason:'', reasonCode:'', graceUntil:'' });
     }
     if (path === '/api/saves' && method === 'PUT') {
       const me = user(req), body = await readJson(req, 7*1024*1024), title = clean(body.title,80);
@@ -293,6 +397,7 @@ export function createFeatures({ db, json, readJson, authenticated, allowed }) {
           if (body.disabled === true) {
             run('DELETE FROM sessions WHERE account_id=?',id);
             run('DELETE FROM oauth_access WHERE account_id=?',id);
+            run('DELETE FROM oauth_refresh WHERE account_id=?',id);
             run('DELETE FROM presence WHERE account_id=?',id);
           }
         });
@@ -328,6 +433,7 @@ export function createFeatures({ db, json, readJson, authenticated, allowed }) {
         run('UPDATE accounts SET password_hash=? WHERE id=?',hash,action.account_id);
         run('DELETE FROM sessions WHERE account_id=?',action.account_id);
         run('DELETE FROM oauth_access WHERE account_id=?',action.account_id);
+        run('DELETE FROM oauth_refresh WHERE account_id=?',action.account_id);
         run('DELETE FROM action_tokens WHERE account_id=?',action.account_id);
       });
       return reply({ ok:true });
